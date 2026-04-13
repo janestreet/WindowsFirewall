@@ -1,0 +1,31 @@
+[
+    {
+        "Profile": "Any",
+        "Action": "Allow",
+        "Enabled": true,
+        "Direction": "Inbound",
+        "LocalAddress": "Any",
+        "Name": "Allow_RDP",
+        "RemoteAddress": "Any",
+        "RemotePort": "Any",
+        "Protocol": "TCP",
+        "LocalPort": "3389",
+        "Group": "RemoteSessionProtocol",
+        "Notes": "Used to Allow RDP inbound"
+    },
+    {
+        "Profile": "Any",
+        "Action": "Allow",
+        "Enabled": true,
+        "Direction": "Outbound",
+        "LocalAddress": "Any",
+        "Name": "Allow_Slack_HTTPS",
+        "RemoteAddress": "Any",
+        "RemotePort": "443",
+        "Protocol": "TCP",
+        "LocalPort": "Any",
+        "Program": "C:\\Program Files\\*\\Slack.exe",
+        "Group": "Slack",
+        "Notes": "Allow Slack application"
+    }
+]
