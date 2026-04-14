@@ -16,8 +16,8 @@ PowerShell Module to manage the Windows Firewall
 
 # Usage
 To apply a set of JSON-defined Windows firewall rules
-
-Set-WindowsFirewallRule -RuleFile FirewallRules.json
+```shell
+> Set-WindowsFirewallRule -RuleFile FirewallRules.json
 
 To configure the Windows firewall profile
 
