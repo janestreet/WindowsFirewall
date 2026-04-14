@@ -13,3 +13,12 @@ PowerShell Module to manage the Windows Firewall
 | Set-WindowsFirewallProfile         | Configures a Windows firewall profile                   |
 | Set-WindowsFirewallRule            | Applies a specified Windows firewall JSON ruleset       |
 | Test-WindowsFirewallHealthProbe    | Tests Windows firewall health and attempts remediation  |
+
+# Usage
+To apply a set of JSON-defined Windows firewall rules
+
+Set-WindowsFirewallRule -RuleFile FirewallRules.json
+
+To configure the Windows firewall profile
+
+Set-WindowsFirewallProfile -NetworkProfile Domain -DefaultInboundAction Block -DefaultOutboundAction Allow
