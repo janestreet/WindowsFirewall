@@ -1,8 +1,8 @@
 #Requires -Modules @{ModuleName='Pester'; ModuleVersion='5.0'}
 
 BeforeDiscovery {
-    $manifestPath = $PSScriptRoot -replace '(\w+)\\Tests\b.*', '$1\$1.psd1'
-    $moduleName   = $manifestPath -replace '.*\\|\.psd1'
+    $manifestPath = $PSScriptRoot -replace '(\w+)[/\\]Tests\b.*', '$1/$1.psd1'
+    $moduleName   = $manifestPath -replace '.*[/\\]|\.psd1'
     Get-Module $moduleName | Remove-Module
     Import-Module $manifestPath -Force
 }
@@ -34,10 +34,19 @@ InModuleScope 'WindowsFirewall' {
                 }
             }
 
-            It 'issues a warning and returns nothing' {
-                $result = Test-WindowsFirewallHealthProbe -ProbeIP '10.0.0.1'
+            It 'issues a warning' {
+                Test-WindowsFirewallHealthProbe -ProbeIP '10.0.0.1'
                 Should -Invoke Write-Warning -Times 1
-                $result | Should -BeNullOrEmpty
+            }
+
+            It 'returns true (cannot determine unhealthy state)' {
+                $result = Test-WindowsFirewallHealthProbe -ProbeIP '10.0.0.1'
+                $result | Should -BeExactly $true
+            }
+
+            It 'does not read the log' {
+                Test-WindowsFirewallHealthProbe -ProbeIP '10.0.0.1'
+                Should -Invoke Get-Content -Times 0
             }
         }
 
@@ -126,6 +135,40 @@ InModuleScope 'WindowsFirewall' {
             It 'does not call Set-NetFirewallProfile' {
                 Test-WindowsFirewallHealthProbe -ProbeIP '10.0.0.1' -Confirm:$false
                 Should -Invoke Set-NetFirewallProfile -Times 0
+            }
+        }
+
+        Context 'When 5+ drops from the probe IP only match the port outside the destination port' {
+            BeforeAll {
+                Mock Get-CimInstance {
+                    [pscustomobject]@{ LastBootUpTime = (Get-Date).AddHours(-3) }
+                }
+                Mock Get-ChildItem {
+                    [pscustomobject]@{ LastWriteTime = (Get-Date).AddMinutes(-20) }
+                }
+                Mock Get-NetFirewallProfile {
+                    [pscustomobject]@{ DefaultInboundAction = 'Block' }
+                }
+                Mock Get-Content {
+                    1..10 | foreach {
+                        $ts = (Get-Date).AddSeconds(-$_).ToString('yyyy-MM-dd HH:mm:ss')
+                        # 443 is the source port, or part of the destination port or an address
+                        "$ts DROP TCP 10.0.0.1 10.0.0.2 443 54321 0 RECEIVE"
+                        "$ts DROP TCP 10.0.0.1 10.0.0.2 54321 4433 0 RECEIVE"
+                        "$ts DROP TCP 10.0.0.1 10.0.4.43 54321 8080 0 RECEIVE"
+                    }
+                }
+                Mock Get-NetFirewallRule { $null }
+            }
+
+            It 'returns true (firewall is healthy)' {
+                $result = Test-WindowsFirewallHealthProbe -ProbeIP '10.0.0.1' -Confirm:$false
+                $result | Should -BeTrue
+            }
+
+            It 'does not create a temp rule' {
+                Test-WindowsFirewallHealthProbe -ProbeIP '10.0.0.1' -Confirm:$false
+                Should -Invoke New-WindowsFirewallTempRule -Times 0
             }
         }
 

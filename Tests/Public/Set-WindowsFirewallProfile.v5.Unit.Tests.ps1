@@ -1,8 +1,8 @@
 #Requires -Modules @{ModuleName='Pester'; ModuleVersion='5.0'}
 
 BeforeDiscovery {
-    $manifestPath = $PSScriptRoot -replace '(\w+)\\Tests\b.*', '$1\$1.psd1'
-    $moduleName   = $manifestPath -replace '.*\\|\.psd1'
+    $manifestPath = $PSScriptRoot -replace '(\w+)[/\\]Tests\b.*', '$1/$1.psd1'
+    $moduleName   = $manifestPath -replace '.*[/\\]|\.psd1'
     Get-Module $moduleName | Remove-Module
     Import-Module $manifestPath -Force
 }
@@ -10,20 +10,6 @@ BeforeDiscovery {
 InModuleScope 'WindowsFirewall' {
     Describe 'Set-WindowsFirewallProfile' {
         BeforeAll {
-            # Shadow Write-FirewallConfigResults with a permissive wrapper before mocking.
-            # The original has [pscustomobject[]] $Results without [AllowEmptyCollection()];
-            # Pester's proxy inherits that constraint and rejects the empty list produced
-            # when both Set-FirewallService and Set-FirewallProfile are themselves mocked.
-            function Write-FirewallConfigResults {
-                [CmdletBinding()]
-                param(
-                    [AllowEmptyCollection()]
-                    [pscustomobject[]]$Results,
-                    [string]$Title,
-                    [switch]$TestMode
-                )
-            }
-
             Mock Write-FirewallConfigResults {}
             Mock Set-FirewallService         {}
             Mock Set-FirewallProfile         {}

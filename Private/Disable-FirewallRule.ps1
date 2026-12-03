@@ -66,7 +66,7 @@ function Disable-FirewallRule {
                     Configured        = $true
                     ResultList        = $ResultList
                 }
-                Disable-NetFirewallRule -ID $InstanceId -ErrorAction 'Continue'
+                Disable-NetFirewallRule -ID $InstanceId -ErrorAction 'Stop'
                 New-FirewallConfigResult @newFirewallConfigSplat
             }
             catch {

@@ -6,7 +6,41 @@ enum FirewallProtocol {
     TCP     = 6
     UDP     = 17
 }
-#end region enums
+
+enum WindowsFirewallWhenMissing {
+    Fail
+    Skip
+}
+#endregion enums
+
+#region classes
+# Exception for invalid firewall Application rule definitions
+class WindowsFirewallApplicationConfigException : System.Exception {
+    [string]
+    $RuleName
+
+    WindowsFirewallApplicationConfigException ([string] $Message, [string] $RuleName) : base($Message) {
+        $this.RuleName = $RuleName
+    }
+}
+
+# Exception for firewall Application rules whose target application is not installed
+class WindowsFirewallMissingApplicationException : System.Exception {
+    [string]
+    $RuleName
+
+    [WindowsFirewallWhenMissing]
+    $WhenMissing
+
+    WindowsFirewallMissingApplicationException (
+        [string] $Message,
+        [string] $RuleName,
+        [WindowsFirewallWhenMissing] $WhenMissing
+    ) : base($Message) {
+        $this.RuleName = $RuleName
+        $this.WhenMissing = $WhenMissing
+    }
+}
 
 # Base class for all firewall-type rules (IPsec rules, Standard Rules, Secure Rules)
 class WindowsFirewallBase {
@@ -84,6 +118,7 @@ class WindowsFirewallBase {
         $this.RemoteAddress = $remoteAddressesFormatted | sort
         $this.RemotePort = $ruleObject.RemotePort
         $this.Protocol = [FirewallProtocol]($ruleObject.Protocol)
+        $this.PolicyAppId = $ruleObject.PolicyAppId
 
         if ($ruleObject.DisplayName) {
             $this.DisplayName = $ruleObject.DisplayName
@@ -91,6 +126,26 @@ class WindowsFirewallBase {
         else {
             $this.DisplayName = $ruleObject.Name
         }
+    }
+}
+
+# A dynamic keyword address, which lets a firewall rule match the addresses a domain name resolves to
+class DynamicKeywordAddress {
+    [ValidateNotNullOrEmpty()]
+    [guid]
+    $Id
+
+    [string]
+    $Keyword
+
+    DynamicKeywordAddress ($addressObject) {
+        $this.Id = [guid]$addressObject.Id
+        $this.Keyword = $addressObject.Keyword
+    }
+
+    [string] ToVectorString(){
+        $vectorString = ("$($this.Id):$($this.Keyword)")
+        return $vectorString
     }
 }
 
@@ -109,6 +164,10 @@ class WindowsFirewallRule : WindowsFirewallBase {
     [string]
     $ICMPType
 
+    # Remote dynamic keyword addresses
+    [DynamicKeywordAddress[]]
+    $RemoteDynamicKeywordAddresses
+
     # Windows service to associate with the rule
     [string]
     $Service
@@ -116,6 +175,12 @@ class WindowsFirewallRule : WindowsFirewallBase {
     # Specifies the path and file name of the program for which the rule allows traffic
     [string]
     $Program
+
+    # Package (AppContainer) SID, S-1-15-2-..., for which the rule allows traffic, as New-NetFirewallRule
+    # -Package takes and Get-WindowsFirewallRule returns. To give a package family name, use an Application
+    # with Type AppxPackage and Target Package instead, which converts it to the SID
+    [string]
+    $Package
 
     WindowsFirewallRule ($ruleObject) : base ($ruleObject) {
          # Ensure invalid rule objects aren't represented
@@ -144,17 +209,43 @@ class WindowsFirewallRule : WindowsFirewallBase {
         else {
             $this.Service = 'Any'
         }
-        # A program path was specified
-        $this.Program = if ($ruleObject.Program -match '\*\\.*\.exe$') {
-            $applicationExe = Split-Path $ruleObject.Program -Leaf
-            $rootDir = ($ruleObject.Program -split '\*')[0]
-            Get-WindowsFirewallAppPath -Application $applicationExe -RootDir $rootDir
+        $applicationIdentityCount = 0
+        if ($ruleObject.Program -and $ruleObject.Program -ne 'Any') {
+            $applicationIdentityCount++
         }
-        elseif ($ruleObject.Program) {
-            $ruleObject.Program
+        if ($ruleObject.Package -and $ruleObject.Package -ne 'Any') {
+            $applicationIdentityCount++
         }
-        else {
-            'Any'
+        if ($ruleObject.Application) {
+            $applicationIdentityCount++
+        }
+        if ($applicationIdentityCount -gt 1) {
+            throw "$($ruleObject.Name) must specify only one of Program, Package, or Application"
+        }
+
+        $this.Program = 'Any'
+        if ($ruleObject.Application) {
+            $resolveApplicationParams = @{
+                Application = $ruleObject.Application
+                RuleName    = $ruleObject.Name
+            }
+            $resolvedApplication = Resolve-WindowsFirewallApplication @resolveApplicationParams
+            if ($resolvedApplication.Program) {
+                $this.Program = $resolvedApplication.Program
+            }
+            if ($resolvedApplication.Package) {
+                $this.Package = $resolvedApplication.Package
+            }
+        }
+        elseif ($ruleObject.Program -and $ruleObject.Program -ne 'Any') {
+            $this.Program = $ruleObject.Program
+        }
+        elseif ($ruleObject.Package -and $ruleObject.Package -ne 'Any') {
+            $this.Package = $ruleObject.Package
+        }
+
+        if ($ruleObject.RemoteDynamicKeywordAddresses) {
+            $this.RemoteDynamicKeywordAddresses = $ruleObject.RemoteDynamicKeywordAddresses
         }
     }
 
@@ -162,19 +253,28 @@ class WindowsFirewallRule : WindowsFirewallBase {
         $vectorString = ("$($this.Name):$($this.Group):$($this.Action.Substring(0,1)):$($this.Enabled):" +
                             "$($this.LocalAddress -join '/'):$($this.LocalPort -join '/'):" +
                             "$($this.RemoteAddress -join '/'):$($this.RemotePort -join '/'):" +
-                            "$($this.Profile):$($this.Program -join '/'):$($this.PolicyAppId)" +
-                            "$($this.Protocol):$($this.Service):$($this.GetTimeRemaining())")
+                            "$($this.Profile):$($this.Program -join '/'):$($this.Package):" +
+                            "$($this.PolicyAppId):$($this.Protocol):$($this.Service):$($this.GetTimeRemaining())")
         return $vectorString
     }
 
     [string] GetTimeRemaining() {
         if ($this.Group -eq 'TemporaryRules') {
-            $expiryDate = Get-WindowsFirewallRuleExpiration -Name $this.Name
-            return "$([Math]::Ceiling(($expiryDate -(Get-Date)).TotalHours))h"
+            # Read the expiry from the description rather than querying the rule, which may not exist yet
+            $expiryParams = @{
+                Description = $this.Description
+                RuleName    = $this.Name
+            }
+            $expiryDate = ConvertFrom-WindowsFirewallExpiryDescription @expiryParams
+            return "$([Math]::Ceiling(($expiryDate - (Get-Date)).TotalHours))h"
         }
         else {
             return 'N/A'
         }
+    }
+
+    [string] GetDKAVector() {
+        return ($this.RemoteDynamicKeywordAddresses.Id | sort) -join ','
     }
 }
 
@@ -305,4 +405,4 @@ class ConnectionSecurityRule : WindowsFirewallBase {
         return $vectorString
     }
 }
-#endregion class
+#endregion classes

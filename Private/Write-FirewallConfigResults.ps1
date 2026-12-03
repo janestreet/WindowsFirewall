@@ -8,8 +8,9 @@ function Write-FirewallConfigResults {
     #>
     [CmdletBinding()]
     param (
-        # The collection of result objects to display
+        # The collection of result objects to display, which is empty when there was nothing to evaluate
         [Parameter(Mandatory)]
+        [AllowEmptyCollection()]
         [pscustomobject[]]
         $Results,
 

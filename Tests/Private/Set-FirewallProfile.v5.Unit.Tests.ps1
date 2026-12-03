@@ -1,8 +1,8 @@
 #Requires -Modules @{ModuleName='Pester'; ModuleVersion='5.0'}
 
 BeforeDiscovery {
-    $manifestPath = $PSScriptRoot -replace '(\w+)\\Tests\b.*', '$1\$1.psd1'
-    $moduleName   = $manifestPath -replace '.*\\|\.psd1'
+    $manifestPath = $PSScriptRoot -replace '(\w+)[/\\]Tests\b.*', '$1/$1.psd1'
+    $moduleName   = $manifestPath -replace '.*[/\\]|\.psd1'
     Get-Module $moduleName | Remove-Module
     Import-Module $manifestPath -Force
 }

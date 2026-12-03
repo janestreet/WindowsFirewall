@@ -3,7 +3,7 @@
 #
 @{
     RootModule = 'WindowsFirewall.psm1'
-    ModuleVersion = '1.0.0'
+    ModuleVersion = '2.0.0'
     GUID = '6cfc76fb-aa40-4203-85a3-6cd01efb2204'
     Author = 'Jonathan Levine'
     CompanyName = 'Jane Street'
@@ -13,16 +13,21 @@
     # RequiredAssemblies = @()
     # ScriptsToProcess = @()
     # TypesToProcess = @()
-    # FormatsToProcess = @()
-        FunctionsToExport = @(
-        'New-WindowsFirewallRule'
-        'New-WindowsFirewallTempRule'
-        'Get-WindowsFirewallAppPath'
+    FormatsToProcess = @('WindowsFirewall.format.ps1xml')
+    FunctionsToExport = @(
+        'Get-WindowsFirewallDynamicKeywordAddress'
+        'Get-WindowsFirewallEventLogTraffic'
         'Get-WindowsFirewallRule'
         'Get-WindowsFirewallRuleExpiration'
         'Get-WindowsFirewallRuleSddlString'
-        'Set-WindowsFirewallRule'
+        'New-WindowsFirewallDynamicKeywordAddress'
+        'New-WindowsFirewallRule'
+        'New-WindowsFirewallTempRule'
+        'Remove-WindowsFirewallDynamicKeywordAddress'
         'Set-WindowsFirewallProfile'
+        'Set-WindowsFirewallRule'
+        'Start-WindowsFirewallAuditLogging'
+        'Stop-WindowsFirewallAuditLogging'
         'Test-WindowsFirewallHealthProbe'
     )
     CmdletsToExport = @('')
@@ -33,7 +38,7 @@
     PrivateData = @{
         PSData = @{
             Tags = @('Windows','Firewall')
-            LicenseUri = 'https://github.com/janestreet/WindowsFirewall/blob/master/LICENSE.md'
+            LicenseUri = 'https://github.com/janestreet/WindowsFirewall/blob/master/LICENSE'
             ProjectUri = 'https://github.com/janestreet/WindowsFirewall'
             # IconUri = ''
             # ReleaseNotes = ''

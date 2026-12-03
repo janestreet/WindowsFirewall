@@ -3,7 +3,8 @@ function New-WindowsFirewallRule {
         .SYNOPSIS
         Create a firewall or connection security rule on the local system
         .DESCRIPTION
-        The firewall or connection security rule specified will be created on the system this cmdlet is executed on
+        The firewall or connection security rule specified will be created on the system this cmdlet is executed
+        on. Throws if a firewall rule references dynamic keyword addresses that have not been created yet
         .EXAMPLE
         New-WindowsFirewallRule -FirewallRule $myRuleToApply
         This will create a firewall rule definition with the values provided. It will then apply this rule to the
@@ -33,6 +34,7 @@ function New-WindowsFirewallRule {
 
     begin {
         $ErrorActionPreference = 'Stop'
+        $dynamicKeywordsSupported = Test-DynamicKeywordAddressSupport
     }
 
     process {
@@ -52,9 +54,25 @@ function New-WindowsFirewallRule {
             # Check type of rule and use netipsec
 
             if (-not $ruleExists) {
-                $rule.PSObject.Properties | where { $_.MemberType -eq 'Property' } | foreach {
+                if ($rule.RemoteDynamicKeywordAddresses -and -not $dynamicKeywordsSupported) {
+                    Write-Warning -Message ("Cannot create $($rule.Name) since dynamic keyword addresses " +
+                        'are not supported on this OS version')
+                    continue
+                }
+                $rule.PSObject.Properties | where {$_.MemberType -eq 'Property'} | foreach {
                     if ($_.Value -and $_.Name -eq 'Protocol') {
                         $newRuleSplat[$_.Name] = [int]($_.Value)
+                    }
+                    elseif ($_.Value -and $_.Name -eq 'RemoteDynamicKeywordAddresses') {
+                        $formattedIds = @($_.Value | foreach {$_.Id.ToString('B')})
+                        $missingDKAs = @($formattedIds | where {
+                            -not (Get-NetFirewallDynamicKeywordAddress -Id $_ -ErrorAction SilentlyContinue)
+                        })
+                        if ($missingDKAs) {
+                            throw ("Cannot create $($rule.Name) since dynamic keyword address(es) " +
+                                "$($missingDKAs -join ',') have not been created")
+                        }
+                        $newRuleSplat['RemoteDynamicKeywordAddresses'] = $formattedIds
                     }
                     elseif ($_.Value) {
                         $newRuleSplat[$_.Name] = $_.Value

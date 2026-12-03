@@ -41,7 +41,9 @@ function Test-WindowsFirewallHealthProbe {
     $lastBootTime = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime
     # Skip the check if the machine just rebooted, since we expectedly may see a higher number of DROP packets
     if ($lastBootTime -gt (Get-Date).AddHours(-2)) {
-        Write-Warning "Skipping run due to recent reboot at $lastBootTime"
+        # As when the log has just flushed, there is no evidence the firewall is unhealthy
+        Write-Warning -Message "Skipping run due to recent reboot at $lastBootTime"
+        $true
     }
     else {
         # Assume firewall is healthy unless we have proof otherwise
@@ -59,7 +61,12 @@ function Test-WindowsFirewallHealthProbe {
         }
         elseif ($currentState -eq 'Block') {
             try {
-                $blockedTraffic = Get-Content $logPath -Tail 100000 | where {$_ -match "TCP.*$Port.*RECEIVE"}
+                # Log fields are: date time action protocol src-ip dst-ip src-port dst-port ... path. Match on
+                # the fields, since the port number can also appear in an address or the source port
+                $blockedTraffic = Get-Content $logPath -Tail 100000 | where {
+                    $fields = $_ -split '\s+'
+                    $fields[3] -eq 'TCP' -and $fields[7] -eq "$Port" -and $fields -contains 'RECEIVE'
+                }
             }
             catch {
                 Write-Error -Message "Unable to read windows firewall log file: $_"

@@ -5,7 +5,9 @@ function Set-WindowsFirewallRule {
     .DESCRIPTION
         Applies the desired firewall rules from one or more JSON rule files. Creates missing rules,
         updates rules that have drifted, and disables rules that are not in the expected set.
-        Use -Test to preview changes without applying them.
+        Dynamic keyword addresses referenced by the rules are created, and ones no longer referenced are
+        removed. Use -Additive to only apply the specified rules, leaving all other rules and dynamic
+        keyword addresses untouched. Use -Test to preview changes without applying them.
     .EXAMPLE
         Set-WindowsFirewallRule -RuleFile 'C:\Rules\BaselineRules.json'
         Apply rules from a single JSON file
@@ -13,11 +15,18 @@ function Set-WindowsFirewallRule {
         Set-WindowsFirewallRule -RuleFile 'C:\Rules\BaselineRules.json','C:\Rules\AppRules.json'
         Apply rules from multiple JSON files
     .EXAMPLE
+        $ruleSplat = @{
+            RuleFile                  = 'C:\Rules\BaselineRules.json', 'C:\Rules\DynamicRules.json'
+            DynamicKeywordAddressFile = 'C:\Rules\DynamicKeywordAddresses.json'
+        }
+        Set-WindowsFirewallRule @ruleSplat
+        Apply rules that reference dynamic keyword addresses by name
+    .EXAMPLE
+        Set-WindowsFirewallRule -RuleFile 'C:\Rules\AppRules.json' -Additive
+        Apply rules from AppRules.json without disabling any other rules
+    .EXAMPLE
         Set-WindowsFirewallRule -RuleFile 'C:\Rules\BaselineRules.json' -Test
         Preview what changes would be made without applying them
-    .EXAMPLE
-        Set-WindowsFirewallRule -RuleFile 'C:\Rules\BaselineRules.json' -Test | Where-Object Action -ne 'NoChange'
-        Show only rules that would require changes
     #>
     [CmdletBinding()]
     param (
@@ -26,6 +35,15 @@ function Set-WindowsFirewallRule {
         [string[]]
         $RuleFile,
 
+        # Path(s) to JSON file(s) of dynamic keyword address definitions, each with a Name, Id and Keyword.
+        # Rules reference these by Name in their RemoteKeywordAddress property
+        [string[]]
+        $DynamicKeywordAddressFile,
+
+        # Only apply the specified rules, leaving all other rules and dynamic keyword addresses untouched
+        [switch]
+        $Additive,
+
         # If specified, evaluate rules and report what changes would be made without applying them
         [switch]
         $Test
@@ -33,13 +51,14 @@ function Set-WindowsFirewallRule {
 
     $ErrorActionPreference = 'Stop'
 
-    $runningUserGroups = ([System.Security.Principal.WindowsIdentity]::GetCurrent().groups).value
-    if ($runningUserGroups -notcontains 'S-1-5-32-544') {
+    if (-not (Test-Administrator)) {
         throw 'This function must be run as Administrator'
     }
 
     # Validate that all rule files exist before proceeding
-    $missingFiles = @($RuleFile | where { -not (Test-Path -Path $_ -PathType Leaf) })
+    $missingFiles = @(@($RuleFile) + @($DynamicKeywordAddressFile) | where {
+        $_ -and -not (Test-Path -Path $_ -PathType Leaf)
+    })
     if ($missingFiles.Count -gt 0) {
         throw "The following rule file(s) were not found: $($missingFiles -join ', ')"
     }
@@ -48,85 +67,127 @@ function Set-WindowsFirewallRule {
     $results = [System.Collections.Generic.List[pscustomobject]]::new()
 
     # Parse rules from the provided JSON files
-    $expectedRules = @(foreach ($file in $RuleFile) {
-        try {
-            $ruleObject = Get-Content -Path $file -Raw | ConvertFrom-Json
-            $fileName = [System.IO.Path]::GetFileNameWithoutExtension($file)
+    $definitionSplat = @{
+        RuleFile                  = $RuleFile
+        DynamicKeywordAddressFile = $DynamicKeywordAddressFile
+    }
+    $expectedRules = @(Get-FirewallRuleDefinition @definitionSplat)
 
-            foreach ($rule in $ruleObject) {
-                if ($fileName -match '-Secure') {
-                    [SecureFirewallRule]$rule
+    # Fetch all current rules in bulk, which is much faster than querying each rule individually
+    $allCurrentRules = @(Get-WindowsFirewallRule)
+    $allCurrentRulesByName = @{}
+    $allCurrentRules | foreach {$allCurrentRulesByName[$_.Name] = $_}
+    $allEnabledRules = @($allCurrentRules | where Enabled -eq 'True')
+
+    # Dynamic keyword addresses are not supported on older OS versions (e.g. Windows Server 2019)
+    $dynamicKeywordsSupported = Test-DynamicKeywordAddressSupport
+    $allDKAs = if ($dynamicKeywordsSupported) {@(Get-WindowsFirewallDynamicKeywordAddress)} else {@()}
+    $allDKAsById = @{}
+    $allDKAs | foreach {$allDKAsById[$_.Id.Guid] = $_}
+
+    # Dynamic keyword addresses of temporary rules that could not be processed, which must not be pruned
+    $retainedDKAIds = [System.Collections.Generic.List[guid]]::new()
+
+    if (-not $Additive) {
+        # Handle temporary rules - keep unexpired ones, remove expired ones
+        $now = Get-Date
+        $tempRules = @(Get-NetFirewallRule -Group 'TemporaryRules' -ErrorAction SilentlyContinue)
+        $unexpiredTempRules = [System.Collections.Generic.List[WindowsFirewallRule]]::new()
+        foreach ($tempRule in $tempRules) {
+            try {
+                $expiry = Get-WindowsFirewallRuleExpiration -Name $tempRule.Name
+                if ($expiry -gt $now) {
+                    $unexpiredTempRules.Add([WindowsFirewallRule]($allCurrentRulesByName[$tempRule.Name]))
                 }
                 else {
-                    try {
-                        [WindowsFirewallRule]$rule
-                    }
-                    catch {
-                        Write-Warning -Message "Unable to create rule object from ${file}: $($_)"
-                    }
+                    Remove-FirewallRule -Name $tempRule.Name -Test:$Test -ResultList $results
                 }
             }
+            catch {
+                # Report the rule and leave it as it is, rather than stopping the run. Temporary rules are never
+                # disabled, and its dynamic keyword addresses are kept out of the pruning pass below
+                $allCurrentRulesByName[$tempRule.Name].RemoteDynamicKeywordAddresses | where {$_.Id} | foreach {
+                    $retainedDKAIds.Add([guid]$_.Id)
+                }
+                $errorResultSplat = @{
+                    ItemName     = $tempRule.Name
+                    Action       = 'Error'
+                    ErrorMessage = "Unable to process temporary rule: $_"
+                    ResultList   = $results
+                }
+                New-FirewallConfigResult @errorResultSplat
+            }
+        }
+        $expectedRules = @($expectedRules) + @($unexpiredTempRules)
+    }
+
+    # Dynamic keyword addresses must exist before the rules that reference them are created
+    # Get-FirewallRuleDefinition already leaves out rules needing them when they are not supported
+    $expectedDKAs = if ($dynamicKeywordsSupported) {
+        @($expectedRules.RemoteDynamicKeywordAddresses | where {$null -ne $_.Id} | sort Id -Unique)
+    }
+    else {
+        @()
+    }
+    $expectedDKAs | foreach {
+        $setDKASplat = @{
+            ExpectedDynamicKeywordAddress = $_
+            CurrentDynamicKeywordAddress  = $allDKAsById[$_.Id.Guid]
+            Test                          = $Test
+            ResultList                    = $results
+        }
+        Set-FirewallDynamicKeywordAddress @setDKASplat
+    }
+
+    foreach ($expectedRule in $expectedRules) {
+        # A failure is reported against the rule it happened for, and the remaining rules are still applied
+        try {
+            $setRuleSplat = @{
+                Vector      = $expectedRule.ToVectorString()
+                CurrentRule = $allCurrentRulesByName[$expectedRule.Name]
+                Test        = $Test
+                ResultList  = $results
+            }
+            if ($expectedRule -is [SecureFirewallRule]) {
+                $setRuleSplat['ExpectedRuleDefSecure'] = $expectedRule
+            }
+            else {
+                $setRuleSplat['ExpectedRuleDef'] = $expectedRule
+            }
+            Set-FirewallRule @setRuleSplat
         }
         catch {
-            throw "Unable to parse rule file '${file}': $_"
-        }
-    })
-
-    # Check for duplicate rule names across all provided files
-    $duplicateNames = $expectedRules | group -Property Name | where Count -gt 1
-    if ($duplicateNames) {
-        throw "Found rules with the same name across rule files. RuleNames: $($duplicateNames.Name -join ', ')"
-    }
-
-    $allInboundRules = Get-NetFirewallRule -Direction Inbound -Enabled True -ErrorAction SilentlyContinue
-    $allOutboundRules = Get-NetFirewallRule -Direction Outbound -Enabled True -ErrorAction SilentlyContinue
-
-    # Handle temporary rules - keep unexpired ones, remove expired ones
-    $tempRules = Get-NetFirewallRule -Group 'TemporaryRules' -ErrorAction SilentlyContinue |
-                    select Name, @{n = 'Expiry'; e = { Get-WindowsFirewallRuleExpiration $_.Name } }
-    $tempRules | foreach {
-        if ($_.Expiry -gt (Get-Date)) {
-            $expectedRules += [WindowsFirewallRule](Get-WindowsFirewallRule -Name $_.Name)
-        }
-        else {
-            Remove-FirewallRule -Name $_.Name -Test:$Test -ResultList $results
-        }
-    }
-
-    $expectedRules | foreach {
-        if ($_ -is [SecureFirewallRule]) {
-            $setRuleSplat = @{
-                Vector                = $_.ToVectorString()
-                ExpectedRuleDefSecure = $_
-                Test                  = $Test
-                ResultList            = $results
+            $errorResultSplat = @{
+                ItemName     = $expectedRule.Name
+                Action       = 'Error'
+                ErrorMessage = "$_"
+                ResultList   = $results
             }
-            Set-FirewallRule @setRuleSplat
+            New-FirewallConfigResult @errorResultSplat
         }
-        else {
-            $setRuleSplat = @{
-                Vector          = $_.ToVectorString()
-                ExpectedRuleDef = $_
-                Test            = $Test
-                ResultList      = $results
+    }
+
+    if (-not $Additive) {
+        $rulesToDisable = $allEnabledRules | where {
+            ($_.Name -notin $expectedRules.Name) -and ($_.Group -ne 'TemporaryRules')
+        }
+
+        $allInboundRules = @($allEnabledRules | where Direction -eq 'Inbound')
+        $allOutboundRules = @($allEnabledRules | where Direction -eq 'Outbound')
+        $rulesToDisable | foreach {
+            $disableRuleSplat = @{
+                InstanceId       = $_.InstanceID
+                AllInboundRules  = $allInboundRules
+                AllOutboundRules = $allOutboundRules
+                Test             = $Test
+                ResultList       = $results
             }
-            Set-FirewallRule @setRuleSplat
+            Disable-FirewallRule @disableRuleSplat
         }
-    }
 
-    $rulesToDisable = (@($allInboundRules) + @($allOutboundRules)) | where {
-        ($_.Name -notin $expectedRules.Name) -and ($_.Group -ne 'TemporaryRules')
-    }
-
-    $rulesToDisable | foreach {
-        $disableRuleSplat = @{
-            InstanceId       = $_.InstanceId
-            AllInboundRules  = $allInboundRules
-            AllOutboundRules = $allOutboundRules
-            Test             = $Test
-            ResultList       = $results
+        $allDKAs | where {$_.Id -notin $expectedDKAs.Id -and $_.Id -notin $retainedDKAIds} | foreach {
+            Remove-FirewallDynamicKeywordAddress -Id $_.Id -Keyword $_.Keyword -Test:$Test -ResultList $results
         }
-        Disable-FirewallRule @disableRuleSplat
     }
 
     # Display the formatted summary to the console

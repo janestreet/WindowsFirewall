@@ -20,6 +20,12 @@ function Set-FirewallRule {
         [SecureFirewallRule]
         $ExpectedRuleDefSecure,
 
+        # Current state of the rule, as returned by Get-WindowsFirewallRule. When the caller has already
+        # fetched all rules in bulk, passing the rule here avoids querying it again
+        [AllowNull()]
+        [object]
+        $CurrentRule,
+
         # If true, report changes without applying them
         [switch]
         $Test,
@@ -32,14 +38,20 @@ function Set-FirewallRule {
     )
 
     $ruleName = ($Vector -split ':')[0]
+    $currentRuleState = if ($PSBoundParameters.ContainsKey('CurrentRule')) {
+        $CurrentRule
+    }
+    else {
+        Get-WindowsFirewallRule -Name $ruleName
+    }
     if ($PSCmdlet.ParameterSetName -eq 'Firewall') {
         $expectedState = $ExpectedRuleDef
-        $currentState = [WindowsFirewallRule](Get-WindowsFirewallRule -Name $ruleName)
+        $currentState = [WindowsFirewallRule]($currentRuleState)
         $ruleType = 'FirewallRule'
     }
     else {
         $expectedState = $ExpectedRuleDefSecure
-        $currentState = [SecureFirewallRule](Get-WindowsFirewallRule -Name $ruleName)
+        $currentState = [SecureFirewallRule]($currentRuleState)
         $ruleType = 'SecureFirewallRule'
     }
 
@@ -57,6 +69,10 @@ function Set-FirewallRule {
         $currentState.PSObject.Properties | foreach { $currentProps[$_.Name] = $_.Value }
 
         $diffs | foreach {
+            if ($_.Name -eq 'RemoteDynamicKeywordAddresses') {
+                # Compared by Id below, since the objects themselves never compare as equal
+                return
+            }
             if ($_.Name -eq 'DisplayName') {
                 $hash['NewDisplayName'] = $_.Value
             }
@@ -68,11 +84,29 @@ function Set-FirewallRule {
                 To   = $_.Value
             }
         }
-        $ruleUpdates = if ($hash.Count -gt 1) { $hash }
+
+        $recreateRule = $false
+        if ($currentState.GetDKAVector() -ne $expectedState.GetDKAVector()) {
+            $expectedDKAIds = @($expectedState.RemoteDynamicKeywordAddresses | where {$_} |
+                foreach {$_.Id.ToString('B')})
+            if ($expectedDKAIds) {
+                $hash['RemoteDynamicKeywordAddresses'] = $expectedDKAIds
+            }
+            else {
+                # Set-NetFirewallRule is not known to clear every address, so the rule is recreated without them
+                $recreateRule = $true
+            }
+            $propertyChanges['RemoteDynamicKeywordAddresses'] = @{
+                From = $currentState.GetDKAVector()
+                To   = $expectedState.GetDKAVector()
+            }
+        }
+
+        $ruleUpdates = if ($hash.Count -gt 1 -or $recreateRule) {$hash}
     }
 
     if (-not ($currentState -and -not $ruleUpdates)) {
-        if ($ruleUpdates -and $ruleUpdates.ContainsKey('Group')) {
+        if ($ruleUpdates -and ($ruleUpdates.ContainsKey('Group') -or $recreateRule)) {
             if ($Test) {
                 $newFirewallConfigSplat = @{
                     ItemName          = $ruleName
@@ -83,7 +117,7 @@ function Set-FirewallRule {
                 }
                 New-FirewallConfigResult @newFirewallConfigSplat
             }
-            elseif ($PSCmdlet.ShouldProcess($ruleName, 'Recreate firewall rule with new group')) {
+            elseif ($PSCmdlet.ShouldProcess($ruleName, 'Recreate firewall rule')) {
                 try {
                     Remove-NetFirewallRule -Name $ruleUpdates.Name
                     $newRuleSplat = @{

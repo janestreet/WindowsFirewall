@@ -1,8 +1,8 @@
 #Requires -Modules @{ModuleName='Pester'; ModuleVersion='5.0'}
 
 BeforeDiscovery {
-    $manifestPath = $PSScriptRoot -replace '(\w+)\\Tests\b.*', '$1\$1.psd1'
-    $moduleName   = $manifestPath -replace '.*\\|\.psd1'
+    $manifestPath = $PSScriptRoot -replace '(\w+)[/\\]Tests\b.*', '$1/$1.psd1'
+    $moduleName   = $manifestPath -replace '.*[/\\]|\.psd1'
     Get-Module $moduleName | Remove-Module
     Import-Module $manifestPath -Force
 }
@@ -13,7 +13,7 @@ InModuleScope 'WindowsFirewall' {
             Mock Get-NetFirewallRule {
                 [pscustomobject]@{
                     Name        = $Name
-                    Description = 'Temporary rule created by jlevine, expiry@2026-12-31 14:30'
+                    Description = 'Temporary rule created by testuser, expiry@2026-12-31 14:30'
                 }
             }
         }

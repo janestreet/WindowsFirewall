@@ -1,6 +1,9 @@
 # Import Required Classes and Modules
 . (Join-Path $PSScriptRoot 'Classes.ps1')
 
+# Audit policy subcategories that log the traffic Windows Filtering Platform allows and blocks
+$script:filteringPlatformAuditSubcategories = @('Filtering Platform Connection', 'Filtering Platform Packet Drop')
+
 #region FunctionImport
 $paths = "$PSScriptRoot\Public","$PSScriptRoot\Private"
 Get-ChildItem $paths -Recurse -Filter '*.ps1' -ErrorAction 'SilentlyContinue' | foreach {. $PSItem.FullName}

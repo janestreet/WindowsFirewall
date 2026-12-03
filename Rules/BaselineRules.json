@@ -24,8 +24,15 @@
         "RemotePort": "443",
         "Protocol": "TCP",
         "LocalPort": "Any",
-        "Program": "C:\\Program Files\\*\\Slack.exe",
+        "Application": {
+            "Type": "ExeSearch",
+            "ExecutableName": "Slack.exe",
+            "RootDirs": [
+                "$env:ProgramFiles"
+            ],
+            "WhenMissing": "Skip"
+        },
         "Group": "Slack",
-        "Notes": "Allow Slack application"
+        "Notes": "Allow Slack application, wherever it is installed under Program Files"
     }
 ]

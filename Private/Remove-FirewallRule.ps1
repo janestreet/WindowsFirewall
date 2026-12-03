@@ -21,7 +21,7 @@ function Remove-FirewallRule {
         $ResultList
     )
     process {
-        $rule = Get-NetFirewallRule -Name $Name
+        $rule = Get-NetFirewallRule -Name $Name -ErrorAction 'SilentlyContinue'
         if (-not $rule) {
             $newFirewallConfigSplat = @{
                 ItemName          = $Name

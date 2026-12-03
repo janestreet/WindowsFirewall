@@ -1,8 +1,8 @@
 #Requires -Modules @{ModuleName='Pester'; ModuleVersion='5.0'}
 
 BeforeDiscovery {
-    $manifestPath = $PSScriptRoot -replace '(\w+)\\Tests\b.*', '$1\$1.psd1'
-    $moduleName   = $manifestPath -replace '.*\\|\.psd1'
+    $manifestPath = $PSScriptRoot -replace '(\w+)[/\\]Tests\b.*', '$1/$1.psd1'
+    $moduleName   = $manifestPath -replace '.*[/\\]|\.psd1'
     Get-Module $moduleName | Remove-Module
     Import-Module $manifestPath -Force
 }
@@ -87,6 +87,25 @@ InModuleScope 'WindowsFirewall' {
 
                 $script:resultList[0].Action    | Should -Be 'Disable'
                 $script:resultList[0].Configured | Should -BeTrue
+            }
+        }
+
+        Context 'When Disable-NetFirewallRule fails' {
+            BeforeAll {
+                Mock Disable-NetFirewallRule {Write-Error -Message 'Access is denied'}
+            }
+
+            It 'records an Error rather than a successful Disable' {
+                $disableSplat = @{
+                    InstanceId       = 'rule-enabled-123'
+                    AllInboundRules  = @($script:enabledRule)
+                    AllOutboundRules = @()
+                    ResultList       = $script:resultList
+                    Confirm          = $false
+                }
+                Disable-FirewallRule @disableSplat
+
+                $script:resultList.Action | Should -Be 'Error'
             }
         }
 

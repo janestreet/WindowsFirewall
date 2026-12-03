@@ -1,0 +1,21 @@
+[
+    {
+        "Profile": "Any",
+        "Action": "Allow",
+        "Enabled": true,
+        "Direction": "Outbound",
+        "LocalAddress": "Any",
+        "Name": "Allow_Windows_Update_HTTPS",
+        "RemoteKeywordAddress": [
+            "WindowsUpdate",
+            "MicrosoftDelivery"
+        ],
+        "RemoteAddress": "Any",
+        "RemotePort": "443",
+        "Protocol": "TCP",
+        "LocalPort": "Any",
+        "Service": "wuauserv",
+        "Group": "WindowsUpdate",
+        "Notes": "Allow the Windows Update service to reach the Windows Update domains"
+    }
+]
