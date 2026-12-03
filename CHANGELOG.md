@@ -1,5 +1,12 @@
 # WindowsFirewall changelog
 
+## 2.0.1
+
+### Fixed
+- A rule that failed validation (e.g. TCP without `RemotePort`) was skipped with a warning, so
+  `Set-WindowsFirewallRule` disabled the existing rule of that name. It now fails the rule file before any change
+  is made ([#1](https://github.com/janestreet/WindowsFirewall/issues/1))
+
 ## 2.0.0
 
 ### Added

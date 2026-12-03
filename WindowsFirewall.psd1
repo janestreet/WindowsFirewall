@@ -3,7 +3,7 @@
 #
 @{
     RootModule = 'WindowsFirewall.psm1'
-    ModuleVersion = '2.0.0'
+    ModuleVersion = '2.0.1'
     GUID = '6cfc76fb-aa40-4203-85a3-6cd01efb2204'
     Author = 'Jonathan Levine'
     CompanyName = 'Jane Street'

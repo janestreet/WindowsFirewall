@@ -7,9 +7,9 @@ function Get-FirewallRuleDefinition {
         name contains '-Secure') objects. Rules can name dynamic keyword addresses in a RemoteKeywordAddress
         property; these names are resolved against the definitions in the dynamic keyword address files.
         Rules whose Application is missing are skipped when their WhenMissing is Skip, and rules that reference
-        dynamic keyword addresses are skipped with a warning on OS versions that do not support them. A rule
-        naming a dynamic keyword address that is not defined, or an invalid rule in a -Secure file, fails the
-        whole rule file
+        dynamic keyword addresses are skipped with a warning on OS versions that do not support them. Any other
+        rule that fails validation, including one naming a dynamic keyword address that is not defined, fails
+        the whole rule file
     .EXAMPLE
         Get-FirewallRuleDefinition -RuleFile '.\AppRules.json' -DynamicKeywordAddressFile '.\DKAs.json'
 
@@ -102,13 +102,9 @@ function Get-FirewallRuleDefinition {
                             throw "Rule $($rule.Name): $($applicationException.Message)"
                         }
                     }
-                    elseif ($applicationException -is [WindowsFirewallApplicationConfigException] -or
-                            $ruleType -eq [SecureFirewallRule]) {
-                        # An invalid secure rule fails the file, as dropping it would disable it on the host
-                        throw "Rule $($rule.Name): $($applicationException.Message)"
-                    }
                     else {
-                        Write-Warning -Message "Unable to create rule object from ${file}: $($_)"
+                        # An invalid rule fails the file, as dropping it would disable it on the host
+                        throw "Rule $($rule.Name): $($applicationException.Message)"
                     }
                 }
             }

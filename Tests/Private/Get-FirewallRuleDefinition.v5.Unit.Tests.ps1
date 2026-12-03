@@ -264,17 +264,11 @@ InModuleScope 'WindowsFirewall' {
                     (Get-TestRule -Property @{Name = 'Invalid Rule'; Protocol = 'NotAProtocol'})
                     (Get-TestRule -Property @{Name = 'Plain Rule'})
                 )
-                $result = Get-FirewallRuleDefinition -RuleFile $ruleFile
             }
 
-            It 'should skip the invalid rule' {
-                $result.Name | Should -BeExactly 'Plain Rule'
-            }
-
-            It 'should write a warning' {
-                Should -Invoke Write-Warning -Exactly -Scope Context -ParameterFilter {
-                    $Message -like 'Unable to create rule object from*'
-                }
+            It 'should throw naming the file and the rule rather than drop the rule' {
+                {Get-FirewallRuleDefinition -RuleFile $ruleFile} |
+                    Should -Throw -ExpectedMessage '*InvalidRules.json*Rule Invalid Rule:*'
             }
         }
 
