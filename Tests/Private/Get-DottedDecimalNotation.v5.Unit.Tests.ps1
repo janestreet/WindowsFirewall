@@ -27,6 +27,13 @@ InModuleScope 'WindowsFirewall' {
             $result.Mask.ToString()   | Should -Be '255.0.0.0'
         }
 
+        It 'converts a /0 CIDR to the zero subnet and mask' {
+            $result = Get-DottedDecimalNotation -Cidr '192.0.2.7/0'
+            $result.Subnet.ToString() | Should -Be '0.0.0.0'
+            $result.Mask.ToString()   | Should -Be '0.0.0.0'
+            $result.Cidr              | Should -Be '192.0.2.7/0'
+        }
+
         It 'converts a /32 CIDR to the full host mask' {
             $result = Get-DottedDecimalNotation -Cidr '192.168.1.1/32'
             $result.Subnet.ToString() | Should -Be '192.168.1.1'
